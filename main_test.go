@@ -340,7 +340,7 @@ func TestUsabilityTextPresentation(t *testing.T) {
 }
 
 func TestUsabilityRootErrors(t *testing.T) {
-	root := t.TempDir()
+	root := temp(t)
 	file := filepath.Join(root, "file")
 	if err := os.WriteFile(file, []byte("x"), 0600); err != nil {
 		t.Fatal(err)
