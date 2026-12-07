@@ -47,7 +47,11 @@ func TestComparison(t *testing.T) {
 	os.Mkdir(filepath.Join(a, "empty"), 0755)
 	put(t, a, "A", "1")
 	put(t, b, "a", "1")
-	put(t, a, "space \n雪", "x")
+	name := "space \n雪"
+	if runtime.GOOS == "windows" {
+		name = "space 雪"
+	}
+	put(t, a, name, "x")
 	r, bad := compare(a, b, false)
 	if bad != "" {
 		t.Fatal(bad)
