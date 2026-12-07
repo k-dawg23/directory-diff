@@ -12,6 +12,15 @@ import (
 	"time"
 )
 
+func temp(t *testing.T) string {
+	t.Helper()
+	p := t.TempDir()
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resolved
+}
 func put(t *testing.T, root, p, s string) {
 	t.Helper()
 	n := filepath.Join(root, filepath.FromSlash(p))
@@ -23,7 +32,7 @@ func put(t *testing.T, root, p, s string) {
 	}
 }
 func TestComparison(t *testing.T) {
-	a, b := t.TempDir(), t.TempDir()
+	a, b := temp(t), temp(t)
 	put(t, a, "same", "abc")
 	put(t, b, "same", "abc")
 	os.Chtimes(filepath.Join(a, "same"), time.Unix(100, 0), time.Unix(100, 0))
@@ -62,7 +71,7 @@ func TestComparison(t *testing.T) {
 	}
 }
 func TestCLI(t *testing.T) {
-	a, b := t.TempDir(), t.TempDir()
+	a, b := temp(t), temp(t)
 	put(t, a, "same", "x")
 	put(t, b, "same", "x")
 	var out, err bytes.Buffer
@@ -100,7 +109,7 @@ type badWriter struct{}
 
 func (badWriter) Write([]byte) (int, error) { return 0, errors.New("injected write failure") }
 func TestLinksAndMismatch(t *testing.T) {
-	a, b := t.TempDir(), t.TempDir()
+	a, b := temp(t), temp(t)
 	put(t, a, "target", "x")
 	put(t, b, "link/child", "x")
 	if e := os.Symlink("missing", filepath.Join(a, "link")); e != nil {
@@ -120,7 +129,7 @@ func TestLinksAndMismatch(t *testing.T) {
 	}
 }
 func TestNestedAndSame(t *testing.T) {
-	a := t.TempDir()
+	a := temp(t)
 	put(t, a, "sub/file", "x")
 	r, _ := compare(a, a, false)
 	if r.Status != "identical" || r.Summary.Identical != 1 {
@@ -135,15 +144,17 @@ func TestInvalidUTF8(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows filenames are Unicode")
 	}
-	a, b := t.TempDir(), t.TempDir()
-	put(t, a, string([]byte{0xff}), "x")
+	a, b := temp(t), temp(t)
+	if err := os.WriteFile(filepath.Join(a, string([]byte{0xff})), []byte("x"), 0600); err != nil {
+		t.Skipf("filesystem does not permit invalid UTF-8 names: %v", err)
+	}
 	var out, err bytes.Buffer
 	if run([]string{"--format=json", a, b}, &out, &err) != 2 || out.Len() != 0 || !strings.Contains(err.String(), `\xff`) {
 		t.Fatal(out.String(), err.String())
 	}
 }
 func TestLarge(t *testing.T) {
-	a, b := t.TempDir(), t.TempDir()
+	a, b := temp(t), temp(t)
 	data := bytes.Repeat([]byte("abcdef01"), 1024*1024)
 	put(t, a, "large", string(data))
 	put(t, b, "large", string(data))
@@ -154,7 +165,7 @@ func TestLarge(t *testing.T) {
 }
 
 func TestObservableReplacement(t *testing.T) {
-	a := t.TempDir()
+	a := temp(t)
 	put(t, a, "file", "one")
 	tr := scan(a, "a")
 	defer tr.root.Close()

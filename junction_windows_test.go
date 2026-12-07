@@ -10,7 +10,7 @@ import (
 )
 
 func TestJunction(t *testing.T) {
-	a, b, target := t.TempDir(), t.TempDir(), t.TempDir()
+	a, b, target := temp(t), temp(t), temp(t)
 	p := filepath.Join(a, "junction")
 	out, err := exec.Command("cmd", "/c", "mklink", "/J", p, target).CombinedOutput()
 	if err != nil {
