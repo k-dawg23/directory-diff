@@ -352,3 +352,21 @@ func TestUsabilityRootErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestHelpAndMissingFormatValue(t *testing.T) {
+	var out, errout bytes.Buffer
+	if code := run([]string{"--help"}, &out, &errout); code != 0 || errout.Len() != 0 {
+		t.Fatalf("help: code %d stderr %q", code, errout.String())
+	}
+	for _, want := range []string{"<directory-b> > <report-file>", "case-sensitive lexical order", "Shell redirection (>) saves reports; it is not an option.", "Save reports outside both compared directories."} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("help missing %q", want)
+		}
+	}
+	out.Reset()
+	errout.Reset()
+	want := "Error: --format requires a value.\nSupported formats are \"text\" and \"json\".\n\nRun directory-diff --help for usage information.\n"
+	if code := run([]string{"--format"}, &out, &errout); code != 2 || out.Len() != 0 || errout.String() != want {
+		t.Errorf("missing format: code %d stdout %q stderr %q", code, out.String(), errout.String())
+	}
+}

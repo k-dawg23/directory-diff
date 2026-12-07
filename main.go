@@ -510,6 +510,7 @@ and files with identical contents.
 
 Usage:
   directory-diff [options] <directory-a> <directory-b>
+  directory-diff [options] <directory-a> <directory-b> > <report-file>
   directory-diff --help
   directory-diff --version
 
@@ -545,7 +546,9 @@ Notes:
   - Mounted filesystems may be traversed.
   - Concurrent filesystem changes may not be fully detectable.
   - Reports may disclose sensitive file and directory paths.
-  - Redirect report output outside both compared directories.
+  - Results are sorted by relative path in case-sensitive lexical order.
+  - Shell redirection (>) saves reports; it is not an option.
+  - Save reports outside both compared directories.
 `
 
 func run(args []string, out, errout io.Writer) int {
@@ -582,7 +585,7 @@ func run(args []string, out, errout io.Writer) int {
 			case v == "--format":
 				i++
 				if i == len(args) {
-					fmt.Fprintln(errout, "Error: --format requires a value.\n\nRun directory-diff --help for usage information.")
+					fmt.Fprintln(errout, "Error: --format requires a value.\nSupported formats are \"text\" and \"json\".\n\nRun directory-diff --help for usage information.")
 					return 2
 				}
 				format = args[i]
