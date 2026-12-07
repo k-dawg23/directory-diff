@@ -218,3 +218,54 @@ func TestUnsupportedCountsAndOrdering(t *testing.T) {
 		t.Fatalf("entries: %+v", r.Entries)
 	}
 }
+
+func TestTextEscapingAndJSONShape(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not allow newline in names")
+	}
+	a, b := temp(t), temp(t)
+	put(t, a, "line\nbreak", "x")
+	var textOut, stderr bytes.Buffer
+	if code := run([]string{a, b}, &textOut, &stderr); code != 1 || !strings.Contains(textOut.String(), `"line\nbreak"`) {
+		t.Fatalf("code=%d text=%q stderr=%q", code, textOut.String(), stderr.String())
+	}
+	var out bytes.Buffer
+	if code := run([]string{"--format=json", a, b}, &out, &stderr); code != 1 {
+		t.Fatal(code)
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(out.Bytes(), &object); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"schemaVersion", "directoryA", "directoryB", "status", "complete", "summary", "entries"} {
+		if _, ok := object[key]; !ok {
+			t.Fatalf("missing %s", key)
+		}
+	}
+	if len(object) != 7 {
+		t.Fatalf("unexpected keys: %s", out.String())
+	}
+}
+func TestInvalidUTF8Root(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows paths are Unicode")
+	}
+	var out, err bytes.Buffer
+	code := run([]string{"--format=json", string([]byte{0xff}), temp(t)}, &out, &err)
+	if code != 2 || out.Len() != 0 || !strings.Contains(err.String(), `\xff`) {
+		t.Fatalf("code=%d out=%q err=%q", code, out.String(), err.String())
+	}
+}
+func TestInjectedClosedRoot(t *testing.T) {
+	a := temp(t)
+	put(t, a, "file", "data")
+	tr := scan(a, "a")
+	n := tr.nodes["file"]
+	if err := tr.root.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, err := hash(tr, "file", n)
+	if err == nil || errorOp(err) != "stat" {
+		t.Fatalf("expected stat error, got %v", err)
+	}
+}
