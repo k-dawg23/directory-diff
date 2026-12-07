@@ -24,6 +24,7 @@ type entry struct {
 	EntryType string `json:"entryType,omitempty"`
 	Operation string `json:"operation,omitempty"`
 	Message   string `json:"message,omitempty"`
+	Cause     string `json:"-"`
 }
 type summary struct {
 	OnlyInA        int `json:"onlyInA"`
@@ -75,8 +76,29 @@ func same(a, b os.FileInfo) bool {
 }
 func (t *tree) failure(p, op string, err error) {
 	t.uncertain[p] = true
-	t.entries = append(t.entries, entry{Path: p, Status: "error", Side: t.side, Operation: op, Message: err.Error()})
+	cause := ""
+	if errors.Is(err, os.ErrNotExist) {
+		cause = "missing"
+	} else if errors.Is(err, os.ErrPermission) {
+		cause = "permission"
+	} else {
+		var re rootTypeError
+		if errors.As(err, &re) && re.regular {
+			cause = "not_directory"
+		}
+	}
+	t.entries = append(t.entries, entry{Path: p, Status: "error", Side: t.side, Operation: op, Message: err.Error(), Cause: cause})
 }
+
+type rootTypeError struct {
+	path    string
+	regular bool
+}
+
+func (e rootTypeError) Error() string {
+	return fmt.Sprintf("root component %q is not an ordinary directory", e.path)
+}
+
 func checkRoot(s string) error {
 	a := filepath.FromSlash(s)
 	if !filepath.IsAbs(a) {
@@ -99,7 +121,7 @@ func checkRoot(s string) error {
 			return e
 		}
 		if i.Mode().Type() != os.ModeDir {
-			return fmt.Errorf("root component %q is not an ordinary directory", cur)
+			return rootTypeError{cur, i.Mode().IsRegular()}
 		}
 	}
 	return nil
@@ -481,10 +503,49 @@ func compare(a, b string, show bool) (report, string) {
 	return r, ""
 }
 
-const help = `Usage: directory-diff [--format text|json] [--show-identical] [--] <directory-a> <directory-b>
-       directory-diff --help | --version
-Compares regular-file content in ordinary, stable, trusted local trees. Unsupported entries and errors make results incomplete. Mounts may be traversed; concurrent changes are not fully detectable. Reports can disclose paths. Redirect output outside both trees.
-Exit codes: 0 identical, 1 different, 2 invalid, incomplete or output failure.
+const help = `Directory Diff - Compare the contents of two directories.
+
+Identifies files that exist only in one directory, files that have changed,
+and files with identical contents.
+
+Usage:
+  directory-diff [options] <directory-a> <directory-b>
+  directory-diff --help
+  directory-diff --version
+
+Arguments:
+  directory-a        Reference directory
+  directory-b        Directory to compare against the reference
+
+Options (must precede directory arguments):
+  --format text      Human-readable output (default)
+  --format json      Structured JSON output (also --format=text or --format=json)
+  --show-identical   Include identical files in the output
+  --help             Display this help information (alone)
+  --version          Display version information (alone)
+  --                 End option processing
+
+Examples:
+  directory-diff Original Modified
+  directory-diff --show-identical Original Modified
+  directory-diff --format json Original Modified
+  directory-diff "Old Project" "New Project"
+  directory-diff Original Modified > comparison-report.txt
+
+Exit codes:
+  0   No differences found within comparison scope
+  1   Differences found in a complete comparison
+  2   Invalid input, incomplete comparison or output failure
+
+Notes:
+  - Compares regular-file contents, not timestamps or permissions.
+  - Unsupported entries and errors make results incomplete.
+  - Empty directories are not compared as standalone entries.
+  - Intended for ordinary, stable, trusted local directories.
+  - Mounted filesystems may be traversed.
+  - Concurrent filesystem changes may not be fully detectable.
+  - Reports may disclose sensitive file and directory paths.
+  - Redirect report output outside both compared directories.
 `
 
 func run(args []string, out, errout io.Writer) int {
@@ -512,7 +573,7 @@ func run(args []string, out, errout io.Writer) int {
 		}
 		if !end && strings.HasPrefix(v, "-") {
 			if len(pos) > 0 {
-				fmt.Fprintln(errout, "options must precede directories")
+				fmt.Fprintln(errout, "Error: Options must precede directory paths.\n\nRun directory-diff --help for usage information.")
 				return 2
 			}
 			switch {
@@ -521,22 +582,33 @@ func run(args []string, out, errout io.Writer) int {
 			case v == "--format":
 				i++
 				if i == len(args) {
-					fmt.Fprintln(errout, "--format requires text or json")
+					fmt.Fprintln(errout, "Error: --format requires a value.\n\nRun directory-diff --help for usage information.")
 					return 2
 				}
 				format = args[i]
 			case strings.HasPrefix(v, "--format="):
 				format = strings.TrimPrefix(v, "--format=")
 			default:
-				fmt.Fprintf(errout, "unknown option %q\n", v)
+				fmt.Fprintf(errout, "Error: Unknown option %q.\n\nRun directory-diff --help for available options and usage examples.\n", v)
 				return 2
 			}
 			continue
 		}
 		pos = append(pos, v)
 	}
-	if len(pos) != 2 || (format != "text" && format != "json") {
-		fmt.Fprintln(errout, "expected two directories and format text or json; see --help")
+	if len(pos) != 2 {
+		msg := "Two directory paths are required."
+		if len(pos) == 1 {
+			msg = "Two directory paths are required, but only one was supplied."
+		}
+		if len(pos) > 2 {
+			msg = "Too many directory paths were supplied; exactly two are required."
+		}
+		fmt.Fprintf(errout, "Error: %s\n\nUsage: directory-diff [options] <directory-a> <directory-b>\n\nRun directory-diff --help for usage information.\n", msg)
+		return 2
+	}
+	if format != "text" && format != "json" {
+		fmt.Fprintf(errout, "Error: Unsupported output format %q.\nSupported formats are \"text\" and \"json\".\n\nRun directory-diff --help for usage information.\n", format)
 		return 2
 	}
 	r, bad := compare(pos[0], pos[1], show)
@@ -550,31 +622,7 @@ func run(args []string, out, errout io.Writer) int {
 		enc.SetIndent("", "  ")
 		e = enc.Encode(r)
 	} else {
-		_, e = fmt.Fprintf(out, "Directory A: %q\nDirectory B: %q\nStatus: %s\n", r.DirectoryA, r.DirectoryB, r.Status)
-		for _, v := range r.Entries {
-			if e != nil {
-				break
-			}
-			_, e = fmt.Fprintf(out, "%s %q", v.Status, v.Path)
-			if e == nil && v.Side != "" {
-				_, e = fmt.Fprintf(out, " side=%s", v.Side)
-			}
-			if e == nil && v.TypeA != "" {
-				_, e = fmt.Fprintf(out, " %s/%s", v.TypeA, v.TypeB)
-			}
-			if e == nil && v.EntryType != "" {
-				_, e = fmt.Fprintf(out, " type=%s", v.EntryType)
-			}
-			if e == nil && v.Operation != "" {
-				_, e = fmt.Fprintf(out, " %s: %q", v.Operation, v.Message)
-			}
-			if e == nil {
-				_, e = fmt.Fprintln(out)
-			}
-		}
-		if e == nil {
-			_, e = fmt.Fprintf(out, "Summary: only_in_a=%d only_in_b=%d changed=%d identical=%d type_mismatches=%d skipped=%d errors=%d\n", r.Summary.OnlyInA, r.Summary.OnlyInB, r.Summary.Changed, r.Summary.Identical, r.Summary.TypeMismatches, r.Summary.Skipped, r.Summary.Errors)
-		}
+		e = writeText(out, r)
 	}
 	if e != nil {
 		fmt.Fprintf(errout, "output: %v\n", e)
@@ -588,4 +636,55 @@ func run(args []string, out, errout io.Writer) int {
 	}
 	return 0
 }
+func writeText(out io.Writer, r report) error {
+	outcome := map[string]string{"identical": "No differences found", "different": "Differences found", "incomplete": "Comparison incomplete"}[r.Status]
+	var b strings.Builder
+	fmt.Fprintf(&b, "Directory Diff\n==============\n\nDirectory A: %q\nDirectory B: %q\n\nResult: %s\n\n", r.DirectoryA, r.DirectoryB, outcome)
+	labels := map[string]string{"only_in_a": "Only in A", "only_in_b": "Only in B", "changed": "Changed", "identical": "Identical", "type_mismatch": "Type mismatch", "skipped": "Skipped", "error": "Error"}
+	for _, v := range r.Entries {
+		if v.Status == "error" {
+			side := strings.ToUpper(v.Side)
+			path := v.Path
+			if v.Operation == "root" {
+				if v.Side == "a" {
+					path = r.DirectoryA
+				} else {
+					path = r.DirectoryB
+				}
+				switch v.Cause {
+				case "missing":
+					fmt.Fprintf(&b, "Error: Directory %s could not be found.\n", side)
+				case "not_directory":
+					fmt.Fprintf(&b, "Error: Directory %s is not a directory.\n", side)
+				case "permission":
+					fmt.Fprintf(&b, "Error: Permission denied accessing Directory %s.\n", side)
+				default:
+					fmt.Fprintf(&b, "Error: Could not access Directory %s.\n", side)
+				}
+			} else {
+				fmt.Fprintf(&b, "Error: Directory %s: %s failed.\n", side, v.Operation)
+			}
+			fmt.Fprintf(&b, "       Path: %q\n       Detail: %q\n", path, v.Message)
+			continue
+		}
+		fmt.Fprintf(&b, "%-13s %q", labels[v.Status], v.Path)
+		if v.Status == "skipped" {
+			fmt.Fprintf(&b, " (Directory %s, unsupported %s)", strings.ToUpper(v.Side), v.EntryType)
+		}
+		if v.Status == "type_mismatch" {
+			fmt.Fprintf(&b, " (A: %s, B: %s)", v.TypeA, v.TypeB)
+		}
+		b.WriteByte('\n')
+	}
+	s := r.Summary
+	fmt.Fprintf(&b, "\nSummary\n-------\n%-22s %d\n%-22s %d\n%-22s %d\n%-22s %d\n%-22s %d\n%-22s %d\n%-22s %d\n\n", "Files only in A:", s.OnlyInA, "Files only in B:", s.OnlyInB, "Changed files:", s.Changed, "Identical files:", s.Identical, "Type mismatches:", s.TypeMismatches, "Skipped entries:", s.Skipped, "Errors:", s.Errors)
+	if r.Complete {
+		b.WriteString("Comparison complete.\n")
+	} else {
+		b.WriteString("Comparison incomplete. Results cannot be considered definitive.\n")
+	}
+	_, err := io.WriteString(out, b.String())
+	return err
+}
+
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }

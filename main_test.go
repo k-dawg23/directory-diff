@@ -299,3 +299,56 @@ func TestDifferentSizesAndOptionTerminator(t *testing.T) {
 		t.Fatalf("code %d: %s", code, stderr.String())
 	}
 }
+
+func TestUsabilityValidation(t *testing.T) {
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{nil, "Two directory paths are required."},
+		{[]string{"one"}, "only one was supplied"},
+		{[]string{"one", "two", "three"}, "Too many directory paths"},
+		{[]string{"--bad\noption"}, `Unknown option "--bad\noption"`},
+		{[]string{"--format"}, "requires a value"},
+		{[]string{"--format=xml", "a", "b"}, `Unsupported output format "xml"`},
+		{[]string{"a", "--show-identical", "b"}, "Options must precede"},
+	}
+	for _, tc := range cases {
+		var out, errout bytes.Buffer
+		if code := run(tc.args, &out, &errout); code != 2 || out.Len() != 0 || !strings.Contains(errout.String(), tc.want) {
+			t.Errorf("args %q: code %d stdout %q stderr %q", tc.args, code, out.String(), errout.String())
+		}
+	}
+}
+
+func TestUsabilityTextPresentation(t *testing.T) {
+	r := report{DirectoryA: "Old\nProject", DirectoryB: "New Project", Status: "incomplete", Complete: false,
+		Summary: summary{OnlyInA: 1, OnlyInB: 1, Changed: 1, Identical: 1, TypeMismatches: 1, Skipped: 1, Errors: 1},
+		Entries: []entry{{Path: "a", Status: "only_in_a", Side: "a"}, {Path: "b", Status: "only_in_b", Side: "b"}, {Path: "c", Status: "changed"}, {Path: "d", Status: "identical"}, {Path: "e", Status: "type_mismatch", TypeA: "file", TypeB: "directory"}, {Path: "f", Status: "skipped", Side: "a", EntryType: "symlink"}, {Path: "g\n", Status: "error", Side: "b", Operation: "read", Message: "failure\nunsafe"}}}
+	var out bytes.Buffer
+	if err := writeText(&out, r); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`Directory A: "Old\nProject"`, "Result: Comparison incomplete", `Only in A     "a"`, `Only in B     "b"`, `Changed       "c"`, `Identical     "d"`, `Type mismatch "e" (A: file, B: directory)`, `Skipped       "f" (Directory A, unsupported symlink)`, `Path: "g\n"`, `Detail: "failure\nunsafe"`, "Files only in A:       1", "Comparison incomplete. Results cannot be considered definitive."} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("missing %q in %s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "side=a") {
+		t.Fatal(out.String())
+	}
+}
+
+func TestUsabilityRootErrors(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "file")
+	if err := os.WriteFile(file, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ path, want string }{{filepath.Join(root, "missing"), "Directory B could not be found"}, {file, "Directory B is not a directory"}} {
+		var out, errout bytes.Buffer
+		if code := run([]string{root, tc.path}, &out, &errout); code != 2 || !strings.Contains(out.String(), tc.want) || errout.Len() != 0 {
+			t.Errorf("code %d output %q stderr %q", code, out.String(), errout.String())
+		}
+	}
+}

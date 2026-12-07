@@ -15,11 +15,27 @@ GOTOOLCHAIN=local go build -o directory-diff .
 On Windows use `go build -o directory-diff.exe .` and run `./directory-diff.exe`. PowerShell users can set `$env:GOTOOLCHAIN = 'local'`. `--format=json` is also accepted. Options must precede both directory arguments. `--` permits roots beginning with a hyphen. `--help` and `--version` are standalone. Build-time version stamping uses `go build -ldflags "-X main.version=v1.0.0"`; unstamped builds report `dev`.
 
 ```text
+Directory Diff
+==============
+
 Directory A: "a"
 Directory B: "b"
-Status: different
-only_in_a "notes.txt" side=a
-Summary: only_in_a=1 only_in_b=0 changed=0 identical=0 type_mismatches=0 skipped=0 errors=0
+
+Result: Differences found
+
+Only in A     "notes.txt"
+
+Summary
+-------
+Files only in A:       1
+Files only in B:       0
+Changed files:         0
+Identical files:       0
+Type mismatches:       0
+Skipped entries:       0
+Errors:                0
+
+Comparison complete.
 ```
 
 JSON schema version 1 returns a single object, for example:
