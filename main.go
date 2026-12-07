@@ -547,7 +547,7 @@ Notes:
   - Concurrent filesystem changes may not be fully detectable.
   - Reports may disclose sensitive file and directory paths.
   - Results are sorted by relative path in case-sensitive lexical order.
-  - Shell redirection (>) saves reports; it is not an option.
+  - Use shell output redirection (>) to save reports to a file.
   - Save reports outside both compared directories.
 `
 

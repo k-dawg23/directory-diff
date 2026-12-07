@@ -50,3 +50,7 @@ jobs:
           printf 'hello' > b/file
           ./${{ matrix.binary }} --version
           ./${{ matrix.binary }} --format=json a b
+      - name: Windows PowerShell 5.1 native capture regression
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: ./acceptance/test-capture.ps1 -Executable ./directory-diff.exe

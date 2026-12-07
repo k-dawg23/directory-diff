@@ -38,6 +38,8 @@ Errors:                0
 Comparison complete.
 ```
 
+Text reports quote and escape paths for unambiguous representation. For example, a Windows path displayed as `C:\\Users\\Example\\Documents` represents `C:\Users\Example\Documents`; this does not affect comparison behavior. JSON uses standard JSON string escaping.
+
 JSON schema version 1 returns a single object, for example:
 
 ```json
