@@ -1,0 +1,178 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func put(t *testing.T, root, p, s string) {
+	t.Helper()
+	n := filepath.Join(root, filepath.FromSlash(p))
+	if e := os.MkdirAll(filepath.Dir(n), 0755); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(n, []byte(s), 0644); e != nil {
+		t.Fatal(e)
+	}
+}
+func TestComparison(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	put(t, a, "same", "abc")
+	put(t, b, "same", "abc")
+	os.Chtimes(filepath.Join(a, "same"), time.Unix(100, 0), time.Unix(100, 0))
+	put(t, a, "changed", "abc")
+	put(t, b, "changed", "abd")
+	os.Chtimes(filepath.Join(a, "changed"), time.Unix(100, 0), time.Unix(100, 0))
+	os.Chtimes(filepath.Join(b, "changed"), time.Unix(100, 0), time.Unix(100, 0))
+	put(t, a, ".hidden/nested", "A")
+	put(t, b, "extra", "B")
+	put(t, a, "collision", "A")
+	put(t, b, "collision/child", "B")
+	os.Mkdir(filepath.Join(a, "empty"), 0755)
+	put(t, a, "A", "1")
+	put(t, b, "a", "1")
+	put(t, a, "space \n雪", "x")
+	r, bad := compare(a, b, false)
+	if bad != "" {
+		t.Fatal(bad)
+	}
+	if r.Status != "different" || r.Summary != (summary{OnlyInA: 3, OnlyInB: 3, Changed: 1, Identical: 1, TypeMismatches: 1}) {
+		t.Fatalf("unexpected report: %+v %+v", r.Summary, r.Entries)
+	}
+	for _, e := range r.Entries {
+		if e.Status == "identical" {
+			t.Fatal("identical should be hidden")
+		}
+	}
+	r, _ = compare(a, b, true)
+	if len(r.Entries) != 9 {
+		t.Fatalf("entries: %+v", r.Entries)
+	}
+	for i := 1; i < len(r.Entries); i++ {
+		if r.Entries[i-1].Path > r.Entries[i].Path {
+			t.Fatal("not sorted")
+		}
+	}
+}
+func TestCLI(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	put(t, a, "same", "x")
+	put(t, b, "same", "x")
+	var out, err bytes.Buffer
+	if c := run([]string{"--format=json", a, b}, &out, &err); c != 0 {
+		t.Fatal(c, err.String())
+	}
+	var r report
+	if e := json.Unmarshal(out.Bytes(), &r); e != nil {
+		t.Fatal(e)
+	}
+	if r.SchemaVersion != 1 || !r.Complete || r.Summary.Identical != 1 || r.Entries == nil || len(r.Entries) != 0 {
+		t.Fatalf("%+v", r)
+	}
+	for _, args := range [][]string{{}, {"--format=bad", a, b}, {a, "--show-identical", b}, {"--help", a}, {"--format"}} {
+		if c := run(args, &bytes.Buffer{}, &bytes.Buffer{}); c != 2 {
+			t.Fatalf("args %q: %d", args, c)
+		}
+	}
+	if run([]string{"--help"}, &bytes.Buffer{}, &bytes.Buffer{}) != 0 || run([]string{"--version"}, &bytes.Buffer{}, &bytes.Buffer{}) != 0 {
+		t.Fatal("help/version")
+	}
+	if run([]string{a, b}, badWriter{}, &bytes.Buffer{}) != 2 {
+		t.Fatal("write failure")
+	}
+	out.Reset()
+	if c := run([]string{"--format=json", a, filepath.Join(b, "missing")}, &out, &err); c != 2 {
+		t.Fatal(c)
+	}
+	if e := json.Unmarshal(out.Bytes(), &r); e != nil || r.Complete || r.Summary.Errors == 0 {
+		t.Fatal(e, r)
+	}
+}
+
+type badWriter struct{}
+
+func (badWriter) Write([]byte) (int, error) { return 0, errors.New("injected write failure") }
+func TestLinksAndMismatch(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	put(t, a, "target", "x")
+	put(t, b, "link/child", "x")
+	if e := os.Symlink("missing", filepath.Join(a, "link")); e != nil {
+		t.Skipf("symlink unavailable: %v", e)
+	}
+	r, _ := compare(a, b, false)
+	if r.Status != "incomplete" || r.Summary.Skipped != 1 || r.Summary.TypeMismatches != 1 {
+		t.Fatalf("%+v %+v", r.Summary, r.Entries)
+	}
+	for _, v := range r.Entries {
+		if v.Path == "link/child" {
+			t.Fatal("claimed absence beneath unsupported entry")
+		}
+	}
+	if run([]string{filepath.Join(a, "link"), b}, &bytes.Buffer{}, &bytes.Buffer{}) != 2 {
+		t.Fatal("root link accepted")
+	}
+}
+func TestNestedAndSame(t *testing.T) {
+	a := t.TempDir()
+	put(t, a, "sub/file", "x")
+	r, _ := compare(a, a, false)
+	if r.Status != "identical" || r.Summary.Identical != 1 {
+		t.Fatal(r)
+	}
+	r, _ = compare(a, filepath.Join(a, "sub"), false)
+	if !r.Complete || r.Status != "different" {
+		t.Fatal(r)
+	}
+}
+func TestInvalidUTF8(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows filenames are Unicode")
+	}
+	a, b := t.TempDir(), t.TempDir()
+	put(t, a, string([]byte{0xff}), "x")
+	var out, err bytes.Buffer
+	if run([]string{"--format=json", a, b}, &out, &err) != 2 || out.Len() != 0 || !strings.Contains(err.String(), `\xff`) {
+		t.Fatal(out.String(), err.String())
+	}
+}
+func TestLarge(t *testing.T) {
+	a, b := t.TempDir(), t.TempDir()
+	data := bytes.Repeat([]byte("abcdef01"), 1024*1024)
+	put(t, a, "large", string(data))
+	put(t, b, "large", string(data))
+	r, _ := compare(a, b, false)
+	if !r.Complete || r.Summary.Identical != 1 {
+		t.Fatal(r)
+	}
+}
+
+func TestObservableReplacement(t *testing.T) {
+	a := t.TempDir()
+	put(t, a, "file", "one")
+	tr := scan(a, "a")
+	defer tr.root.Close()
+	n := tr.nodes["file"]
+	if err := os.Remove(filepath.Join(a, "file")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, a, "file", "different")
+	if verify(tr, "file", n) == nil {
+		t.Fatal("replacement was not detected")
+	}
+	if _, err := hash(tr, "file", n); err == nil {
+		t.Fatal("replacement was hashed")
+	}
+}
+func TestUncertainty(t *testing.T) {
+	tr := &tree{uncertain: map[string]bool{"blocked": true}}
+	if !uncertain(tr, "blocked/child") || uncertain(tr, "other") {
+		t.Fatal("uncertainty scope")
+	}
+}
