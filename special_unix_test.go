@@ -59,3 +59,23 @@ func TestDeniedSubtree(t *testing.T) {
 		t.Fatal("independent result lost")
 	}
 }
+
+func TestDeniedRoot(t *testing.T) {
+	a, b := temp(t), temp(t)
+	if err := os.Chmod(a, 0); err != nil {
+		t.Skipf("cannot set permissions: %v", err)
+	}
+	defer os.Chmod(a, 0700)
+	f, err := os.Open(a)
+	if err == nil {
+		_, err = f.ReadDir(-1)
+		f.Close()
+	}
+	if err == nil {
+		t.Skip("permission denial not enforced for current user")
+	}
+	r, _ := compare(a, b, false)
+	if r.Complete || r.Summary.Errors == 0 {
+		t.Fatalf("expected root error: %+v", r)
+	}
+}

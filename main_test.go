@@ -269,3 +269,33 @@ func TestInjectedClosedRoot(t *testing.T) {
 		t.Fatalf("expected stat error, got %v", err)
 	}
 }
+
+func TestDifferentSizesAndOptionTerminator(t *testing.T) {
+	base := temp(t)
+	a := filepath.Join(base, "-a")
+	b := filepath.Join(base, "-b")
+	if err := os.Mkdir(a, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(b, 0700); err != nil {
+		t.Fatal(err)
+	}
+	put(t, a, "file", "a")
+	put(t, b, "file", "longer")
+	r, _ := compare(a, b, false)
+	if r.Summary.Changed != 1 || r.Status != "different" {
+		t.Fatal(r)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Chdir(base); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chdir(cwd)
+	var out, stderr bytes.Buffer
+	if code := run([]string{"--", "-a", "-b"}, &out, &stderr); code != 1 {
+		t.Fatalf("code %d: %s", code, stderr.String())
+	}
+}
