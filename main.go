@@ -207,49 +207,69 @@ func uncertain(t *tree, p string) bool {
 		p = p[:i]
 	}
 }
+
+type operationError struct {
+	op  string
+	err error
+}
+
+func (e operationError) Error() string { return e.err.Error() }
 func hash(t *tree, p string, n node) ([32]byte, error) {
 	var zero [32]byte
+	fail := func(op string, e error) ([32]byte, error) { return zero, operationError{op, e} }
 	name := filepath.FromSlash(p)
 	x, e := t.root.Lstat(name)
 	if e != nil {
-		return zero, e
+		return fail("stat", e)
 	}
 	if !same(n.info, x) || kind(x) != "file" {
-		return zero, errors.New("file changed before open")
+		return fail("verify", errors.New("file changed before open"))
 	}
 	f, e := t.root.Open(name)
 	if e != nil {
-		return zero, e
+		return fail("open", e)
 	}
 	opened, e := f.Stat()
 	if e != nil || !same(x, opened) || !opened.Mode().IsRegular() {
-		f.Close()
+		_ = f.Close()
 		if e == nil {
 			e = errors.New("file changed before open")
 		}
-		return zero, e
+		return fail("verify", e)
 	}
 	h := sha256.New()
 	count, e := io.CopyBuffer(h, f, make([]byte, 32*1024))
+	op := "read"
 	if e == nil && count != opened.Size() {
 		e = errors.New("file size changed during read")
+		op = "verify"
 	}
 	after, err := f.Stat()
 	if e == nil && (err != nil || !same(opened, after)) {
 		e = errors.New("file changed during read")
+		op = "verify"
 	}
 	if err = f.Close(); e == nil && err != nil {
 		e = err
+		op = "close"
 	}
 	current, err := t.root.Lstat(name)
 	if e == nil && (err != nil || !same(x, current)) {
 		e = errors.New("file changed after read")
+		op = "verify"
 	}
 	if e != nil {
-		return zero, e
+		return fail(op, e)
 	}
 	copy(zero[:], h.Sum(nil))
 	return zero, nil
+}
+func errorOp(err error) string {
+	var op operationError
+	if errors.As(err, &op) {
+		return op.op
+	}
+	return "read"
 }
 func verify(t *tree, p string, n node) error {
 	x, e := t.root.Lstat(filepath.FromSlash(p))
@@ -364,10 +384,10 @@ func compare(a, b string, show bool) (report, string) {
 		h1, e1 := hash(x, p, u)
 		h2, e2 := hash(y, p, v)
 		if e1 != nil {
-			r.Entries = append(r.Entries, entry{Path: p, Status: "error", Side: "a", Operation: "read", Message: e1.Error()})
+			r.Entries = append(r.Entries, entry{Path: p, Status: "error", Side: "a", Operation: errorOp(e1), Message: e1.Error()})
 		}
 		if e2 != nil {
-			r.Entries = append(r.Entries, entry{Path: p, Status: "error", Side: "b", Operation: "read", Message: e2.Error()})
+			r.Entries = append(r.Entries, entry{Path: p, Status: "error", Side: "b", Operation: errorOp(e2), Message: e2.Error()})
 		}
 		if e1 != nil || e2 != nil {
 			continue

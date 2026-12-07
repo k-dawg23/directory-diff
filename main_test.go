@@ -191,3 +191,30 @@ func TestUncertainty(t *testing.T) {
 		t.Fatal("uncertainty scope")
 	}
 }
+
+func TestUnsupportedCountsAndOrdering(t *testing.T) {
+	a, b := temp(t), temp(t)
+	put(t, b, "x", "file")
+	if err := os.Symlink("missing", filepath.Join(a, "x")); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	if err := os.Symlink("missing", filepath.Join(a, "z")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("missing", filepath.Join(b, "z")); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := compare(a, b, false)
+	if r.Status != "incomplete" || r.Summary.Skipped != 3 || r.Summary.TypeMismatches != 1 {
+		t.Fatalf("%+v", r)
+	}
+	want := []string{"x:skipped:a", "x:type_mismatch:", "z:skipped:a", "z:skipped:b"}
+	for i, e := range r.Entries {
+		if i >= len(want) || e.Path+":"+e.Status+":"+e.Side != want[i] {
+			t.Fatalf("order: %+v", r.Entries)
+		}
+	}
+	if len(r.Entries) != len(want) {
+		t.Fatalf("entries: %+v", r.Entries)
+	}
+}
