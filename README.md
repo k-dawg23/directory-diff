@@ -13,15 +13,15 @@ Directory Diff is an offline, read-only command-line utility for comparing two l
 
 ## Download and quick start
 
-The planned v1.0.0 release has **not yet been published**. Once available, download the archive for your system and `SHA256SUMS` from the [releases page](https://github.com/k-dawg23/directory-diff/releases), placing both in the same directory:
+Consult the [releases page](https://github.com/k-dawg23/directory-diff/releases) for available downloads. For v1.0.0, download the archive for your system and `SHA256SUMS` to the same directory:
 
-| Platform | Planned archive |
+| Platform | v1.0.0 archive |
 | --- | --- |
 | Linux AMD64 (x86-64) | `directory-diff-v1.0.0-linux-amd64.tar.gz` |
 | Windows AMD64 (x86-64) | `directory-diff-v1.0.0-windows-amd64.zip` |
 | macOS ARM64 (Apple silicon) | `directory-diff-v1.0.0-darwin-arm64.tar.gz` |
 
-Each archive is planned to contain the executable, README and MIT licence. **Go is not required** to run a pre-built executable. Verify the downloaded archive against its entry in `SHA256SUMS` before extracting. A matching checksum checks integrity against that file; it is not a signature and does not establish authenticity.
+Each archive contains the executable, README and MIT licence. **Go is not required** to run a pre-built executable. Verify the downloaded archive against its entry in `SHA256SUMS` before extracting. A matching checksum checks integrity against that file; it is not a signature and does not establish authenticity.
 
 ### Linux
 
@@ -130,7 +130,7 @@ Each entry has `path` and `status`; one-sided, skipped and error entries include
 
 | Code | Meaning |
 | --- | --- |
-| 0 | Comparison complete; files are identical. |
+| 0 | Comparison complete; no differences found within the comparison scope. |
 | 1 | Comparison complete; differences found. |
 | 2 | Invalid invocation, root or output failure, or incomplete comparison. |
 
