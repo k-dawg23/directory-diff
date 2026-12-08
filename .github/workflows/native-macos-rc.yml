@@ -1,0 +1,32 @@
+name: Temporary native package verification
+on:
+  push:
+    branches: [verify/macos-rc-v1-activity-4c]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          path: verifier
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: f5382eebe3e46e792d574baad38d3aeff5a9fd5e
+          fetch-depth: 0
+          persist-credentials: false
+          path: source
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Install GNU archive tools
+        run: brew install gnu-tar gzip
+      - name: Reproduce and verify native package
+        env:
+          GOTOOLCHAIN: local
+          CGO_ENABLED: '0'
+        run: python3 verifier/.github/verify-macos-rc.py
